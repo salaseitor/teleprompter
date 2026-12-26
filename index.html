@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex">
+<meta name="format-detection" content="telephone=no">
+<title>Teleprompter</title>
+
+<script>
+/* ============================================================
+   LO ÚNICO QUE TIENES QUE LLENAR (sale de Google Cloud)
+   ============================================================ */
+const CONFIG = {
+  CLIENT_ID: '',        // termina en .apps.googleusercontent.com
+  API_KEY: '',          // empieza por AIza
+  PROJECT_NUMBER: '',   // solo números
+
+  // Valores con los que arranca la app. Cámbialos si quieres otros.
+  VELOCIDAD: 40,        // píxeles por segundo (5 a 150)
+  LETRA: 38,            // tamaño (20 a 90)
+  COLOR: '#4dff3d',
+  AVISO_SEG: 150,       // aviso a los 2:30
+  MAXIMO_SEG: 180,      // a los 3:00 el reloj se pone rojo, pero no corta
+  CALIDAD: 8000000      // bits por segundo del video (8 Mbps, unos 180 MB en 3 min)
+};
+</script>
+
+<style>
+:root{
+  --letra:38px; --color:#4dff3d; --linea:24vh; --alineacion:left;
+  --fuente:-apple-system,"SF Pro Display",system-ui,sans-serif;
+  --rojo:#ff3126; --ambar:#ffc21a; --panel:rgba(28,30,34,.94); --borde:rgba(255,255,255,.16);
+  --sat:env(safe-area-inset-top,0px); --sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#000;color:#fff;overflow:hidden;overscroll-behavior:none;
+  font:16px/1.4 -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{position:fixed;inset:0;user-select:none;-webkit-user-select:none}
+button,input,textarea,select{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;touch-action:manipulation;cursor:pointer}
+button:disabled{opacity:.4}
+:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+
+/* Cámara y guion */
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#cam.espejo{transform:scaleX(-1)}
+#fondo{position:absolute;inset:0;background:#000;opacity:.15;pointer-events:none}
+#prompter{position:absolute;inset:0;overflow:hidden;touch-action:none}
+#prompter.ventana{height:48%}
+#prompter.enfoque{
+  -webkit-mask-image:linear-gradient(#0003 0,#0003 calc(var(--linea) - 30px),#000 var(--linea),#000 calc(var(--linea) + var(--letra)*4),#0005 calc(var(--linea) + var(--letra)*7));
+  mask-image:linear-gradient(#0003 0,#0003 calc(var(--linea) - 30px),#000 var(--linea),#000 calc(var(--linea) + var(--letra)*4),#0005 calc(var(--linea) + var(--letra)*7))}
+#texto{position:absolute;left:0;right:0;top:0;padding:0 14px 0 22px;white-space:pre-wrap;overflow-wrap:break-word;
+  font:700 var(--letra)/1.2 var(--fuente);color:var(--color);text-align:var(--alineacion);
+  text-shadow:0 1px 4px rgba(0,0,0,.75);will-change:transform}
+#linea{position:absolute;left:0;right:0;top:var(--linea);height:44px;margin-top:-22px;pointer-events:none}
+#linea::after{content:"";position:absolute;left:20px;right:14px;top:21px;height:2px;background:#fff8}
+#asa{position:absolute;left:0;top:0;width:34px;height:44px;pointer-events:auto;touch-action:none;color:#fff}
+#asa svg{width:16px;height:24px;margin:10px 2px;fill:currentColor;stroke:none;filter:drop-shadow(0 1px 2px #000)}
+
+/* Barra de arriba */
+#arriba{position:absolute;top:0;left:0;right:0;padding:calc(var(--sat) + 8px) 12px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
+#arriba>*{pointer-events:auto}
+.pastilla{min-height:44px;padding:0 14px;border-radius:22px;background:var(--panel);display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;white-space:nowrap}
+.pastilla svg{width:20px;height:20px}
+#reloj{font-variant-numeric:tabular-nums;font-size:19px;pointer-events:none}
+#reloj.grabando{background:var(--rojo)}
+#reloj.pausa{background:#5b6068}
+#reloj.aviso{background:var(--ambar);color:#000}
+#reloj.pasado{background:#fff;color:#c30d04}
+#btnDrive.ok{color:#8df0a0}
+
+/* Controles de abajo */
+#abajo{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(var(--sab) + 8px);background:rgba(20,22,25,.8);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#mic{display:block;width:100%;text-align:center;font-size:13px;color:#dfe3e8;padding:0 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pasos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.paso{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;background:#ffffff1f;border-radius:14px;text-align:center}
+.paso button{height:46px;font-size:24px;font-weight:600}
+.paso div{font-size:12px;line-height:1.2;color:#dfe3e8}
+.paso b{display:block;font-size:18px;color:#fff;font-variant-numeric:tabular-nums}
+#botones{display:grid;grid-template-columns:repeat(5,1fr);align-items:center;justify-items:center}
+.bt{min-width:60px;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;color:#fff}
+#rec{width:72px;height:72px;border-radius:50%;border:4px solid #fff;display:grid;place-items:center}
+#rec i{width:56px;height:56px;border-radius:50%;background:var(--rojo);transition:.15s}
+#rec.on i{width:28px;height:28px;border-radius:6px}
+
+/* Hojas y pantallas */
+.hoja{position:absolute;left:0;right:0;bottom:0;max-height:62%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  background:var(--panel);border-radius:18px 18px 0 0;padding:0 18px calc(var(--sab) + 18px);z-index:5}
+.pantalla{position:absolute;inset:0;background:#17191c;z-index:6;display:flex;flex-direction:column;padding:calc(var(--sat) + 8px) 18px calc(var(--sab) + 14px);gap:12px}
+.cab{display:flex;align-items:center;justify-content:space-between;min-height:52px;gap:10px}
+.hoja .cab{position:sticky;top:0;background:#1d1f23;margin:0 -18px;padding:0 18px;z-index:1}
+.cab h2{margin:0;font-size:20px}
+.enlace{min-height:44px;padding:0 4px;color:#8fcbff;font-weight:600}
+.fila{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:50px;border-top:1px solid var(--borde)}
+.fila>span{flex:none}
+.fila small{display:block;color:#b9bfc7;font-size:13px;line-height:1.3}
+.fila>span:has(small){flex:1}
+input[type=range]{flex:1;min-width:0;height:44px;accent-color:#fff}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:52px;height:32px;border-radius:16px;background:#5b6068;position:relative;transition:.15s;margin:0}
+input[type=checkbox]::after{content:"";position:absolute;width:28px;height:28px;left:2px;top:2px;border-radius:50%;background:#fff;transition:.15s}
+input[type=checkbox]:checked{background:#2f9e4b}
+input[type=checkbox]:checked::after{left:22px}
+.colores{display:flex;gap:8px;align-items:center}
+.colores button,.colores input{width:34px;height:34px;border-radius:50%;border:2px solid #fff6;padding:0;overflow:hidden;background:none}
+.colores input::-webkit-color-swatch-wrapper{padding:0}.colores input::-webkit-color-swatch{border:0}
+.seg{display:flex;background:#ffffff1f;border-radius:10px;padding:2px}
+.seg button{min-height:40px;padding:0 13px;border-radius:8px;font-size:15px}
+.seg button.sel{background:#fff;color:#000;font-weight:600}
+select,input[type=text],textarea{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--borde);background:#2a2d32;padding:10px 12px;font-size:17px;user-select:text;-webkit-user-select:text}
+.fila select{flex:1;min-width:0;width:auto}
+textarea{flex:1;resize:none;line-height:1.45}
+label.campo{display:block;font-size:14px;color:#cfd4da;margin:14px 0 0}
+label.campo>*{margin-top:6px;color:#fff}
+.boton{min-height:52px;border-radius:14px;padding:0 18px;font-weight:600;font-size:17px;background:#3a3e45;flex:1}
+.boton.pri{background:#fff;color:#000}
+.par{display:flex;gap:10px}
+#lista{flex:1;overflow-y:auto;margin:0 -18px}
+#lista button{display:block;width:100%;text-align:left;padding:13px 18px;border-top:1px solid var(--borde)}
+#lista b{display:block;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lista small{color:#b9bfc7}
+#nivel{height:8px;border-radius:4px;background:#ffffff26;overflow:hidden;margin:2px 0 12px}
+#nivel i{display:block;height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:#4fd06b}
+#revVideo{flex:1;min-height:0;width:100%;background:#000;border-radius:14px;object-fit:contain}
+.nota{color:#cfd4da;font-size:15px;margin:0}
+.nota.mal{color:#ffb4ae}
+progress{width:100%;height:12px;accent-color:#4fd06b;margin:14px 0 6px}
+#aviso{position:absolute;left:16px;right:16px;top:calc(var(--sat) + 62px);z-index:20;background:#fff;color:#111;border-radius:14px;padding:13px 16px;font-weight:600;text-align:center;pointer-events:none}
+#aviso.ambar{background:var(--ambar);font-size:20px}
+#permiso{justify-content:center;text-align:center;z-index:4}
+#permiso p{margin:0;color:#cfd4da}
+
+/* Selector de Google ajustado al ancho del iPhone */
+.picker-dialog-bg{z-index:30!important}
+.picker-dialog{z-index:31!important;left:0!important;top:var(--sat)!important;width:100vw!important;height:calc(100dvh - var(--sat))!important;border:0!important}
+.picker-dialog-content,.picker-dialog-frame{width:100%!important;height:100%!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<video id="cam" class="espejo" autoplay playsinline muted></video>
+<div id="fondo"></div>
+<div id="prompter"><div id="texto"></div></div>
+<div id="linea"><button id="asa" aria-label="Mover la línea de lectura"><svg viewBox="0 0 16 24"><path d="M8 1l6 8H2zM8 23l6-8H2z"/></svg></button></div>
+
+<div id="arriba">
+  <button class="pastilla" id="btnGuiones"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/></svg>Guiones</button>
+  <div class="pastilla" id="reloj" role="timer">0:00</div>
+  <button class="pastilla" id="btnDrive">Conectar Drive</button>
+</div>
+
+<div id="abajo">
+  <button id="mic">Micrófono</button>
+  <div id="pasos">
+    <div class="paso"><button data-vel="-3" aria-label="Más lento">−</button><div><b id="vVel"></b>velocidad</div><button data-vel="3" aria-label="Más rápido">+</button></div>
+    <div class="paso"><button data-letra="-2" aria-label="Letra más pequeña">−</button><div><b id="vLetra"></b>letra</div><button data-letra="2" aria-label="Letra más grande">+</button></div>
+  </div>
+  <div id="botones">
+    <button class="bt" id="btnInicio"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M7 2v4h4"/></svg>Al inicio</button>
+    <button class="bt" id="btnTexto"><svg viewBox="0 0 24 24"><path id="icoTexto" d="M8 5l11 7-11 7z"/></svg><span id="lblTexto">Mover texto</span></button>
+    <button id="rec" aria-label="Grabar"><i></i></button>
+    <button class="bt" id="btnPausa" disabled><svg viewBox="0 0 24 24"><path id="icoPausa" d="M9 5v14M15 5v14"/></svg><span id="lblPausa">Pausar video</span></button>
+    <button class="bt" id="btnAjustes"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Ajustes</button>
+  </div>
+</div>
+
+<!-- Ajustes -->
+<div class="hoja" id="ajustes" hidden>
+  <div class="cab"><h2>Ajustes</h2><button class="enlace" data-cerrar="ajustes">Listo</button></div>
+  <div class="fila"><span>Velocidad</span><input type="range" id="rVel" min="5" max="150"></div>
+  <div class="fila"><span>Letra</span><input type="range" id="rLetra" min="20" max="90"></div>
+  <div class="fila"><span>Duración del guion</span><b id="estimado"></b></div>
+  <div class="fila"><span>Seguir mi voz<small>El texto avanza cuando hablas y espera cuando callas</small></span><input type="checkbox" id="cVoz"></div>
+  <div class="fila"><span>Color</span><div class="colores" id="colores"><input type="color" id="cColor" aria-label="Otro color"></div></div>
+  <div class="fila"><span>Oscurecer fondo</span><input type="range" id="rFondo" min="0" max="80" value="15"></div>
+  <div class="fila"><span>Alineación</span><div class="seg" id="segAlin"><button data-v="left" class="sel">Izq.</button><button data-v="center">Centro</button><button data-v="right">Der.</button></div></div>
+  <div class="fila"><span>Tipo de letra</span><div class="seg" id="segFuente"><button data-v='-apple-system,"SF Pro Display",system-ui,sans-serif' class="sel">Normal</button><button data-v='ui-rounded,"SF Pro Rounded",system-ui,sans-serif'>Redonda</button><button data-v='ui-serif,"New York",Georgia,serif'>Serifa</button></div></div>
+  <div class="fila"><span>Resaltar lo que lees</span><input type="checkbox" id="cEnfoque"></div>
+  <div class="fila"><span>Guion en media pantalla</span><input type="checkbox" id="cVentana"></div>
+  <div class="fila"><span>Cámara trasera</span><input type="checkbox" id="cTrasera"></div>
+  <div class="fila"><span>Guardar en espejo<small>Los textos detrás de ti saldrían al revés</small></span><input type="checkbox" id="cEspejo"></div>
+  <div class="fila"><span>Micrófono</span><select id="sMic" aria-label="Micrófono"></select></div>
+  <div id="nivel"><i></i></div>
+</div>
+
+<!-- Guiones -->
+<div class="pantalla" id="guiones" hidden>
+  <div class="cab"><h2>Guiones</h2><button class="enlace" data-cerrar="guiones">Cerrar</button></div>
+  <div class="par"><button class="boton pri" id="btnNuevo">Nuevo guion</button><button class="boton" id="btnTraer">Traer de Drive</button></div>
+  <div id="lista"></div>
+</div>
+<div class="pantalla" id="editor" hidden>
+  <div class="cab"><button class="enlace" id="btnBorrar">Borrar</button><button class="enlace" id="btnSeparar">Separar frases</button><button class="enlace" id="btnUsar">Usar guion</button></div>
+  <input type="text" id="eTitulo" placeholder="Título" autocomplete="off">
+  <textarea id="eTexto" placeholder="Pega aquí tu guion" spellcheck="false"></textarea>
+</div>
+
+<!-- Revisión y subida -->
+<div class="pantalla" id="revision" hidden>
+  <p class="nota" id="revNota"></p>
+  <video id="revVideo" controls playsinline></video>
+  <div class="par"><button class="boton" id="btnRepetir">Repetir</button><button class="boton pri" id="btnAprobar">Me gusta</button></div>
+</div>
+<div class="pantalla" id="subir" hidden style="overflow-y:auto">
+  <div class="cab"><h2>Guardar en Drive</h2><button class="enlace" id="btnVolver">Volver</button></div>
+  <div id="subForm">
+    <label class="campo">Nombre del video<input type="text" id="sNombre" autocomplete="off"></label>
+    <div id="subConectado">
+      <label class="campo">Carpeta<select id="sCarpeta"></select></label>
+      <button class="enlace" id="btnOtra">Escoger otra carpeta de mi Drive</button>
+      <label class="campo">Crear una carpeta nueva ahí adentro (opcional)<input type="text" id="sNueva" placeholder="Por ejemplo: 74" autocomplete="off"></label>
+    </div>
+    <p class="nota mal" id="subError" style="margin-top:14px"></p>
+    <div class="par" style="margin-top:14px"><button class="boton pri" id="btnSubir">Subir</button></div>
+    <div class="par" style="margin-top:10px"><button class="boton" id="btnCompartir">Compartir con el menú del iPhone</button></div>
+    <p class="nota" style="margin-top:10px">En el menú escoge Drive. Si tocas “Guardar video”, queda en tu galería.</p>
+  </div>
+  <div id="subProgreso" hidden>
+    <progress id="barra" max="1" value="0"></progress>
+    <p class="nota" id="subEstado"></p>
+    <div class="par" style="margin-top:14px"><button class="boton" id="btnCancelar">Cancelar subida</button></div>
+  </div>
+  <div id="subListo" hidden>
+    <p style="font-size:20px;font-weight:600" id="subDonde"></p>
+    <div class="par"><a class="boton" id="lnkDrive" target="_blank" rel="noopener" style="display:grid;place-items:center;color:#fff;text-decoration:none">Ver en Drive</a><button class="boton pri" id="btnOtro">Grabar otro</button></div>
+  </div>
+</div>
+
+<div class="pantalla" id="permiso" hidden>
+  <h2 style="margin:0" id="perTitulo">Falta la cámara</h2><p id="perTexto"></p>
+  <div class="par" style="flex:none"><button class="boton pri" id="btnPermiso">Encender la cámara</button></div>
+</div>
+<div id="aviso" role="status" hidden></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const mmss = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const limitar = (v, a, b) => Math.min(b, Math.max(a, v));
+
+let avisoT;
+function avisar(txt, ms = 4000, ambar = false) {
+  $('aviso').textContent = txt; $('aviso').className = ambar ? 'ambar' : ''; $('aviso').hidden = false;
+  clearTimeout(avisoT); avisoT = setTimeout(() => $('aviso').hidden = true, ms);
+}
+document.querySelectorAll('[data-cerrar]').forEach(b => b.onclick = () => { $(b.dataset.cerrar).hidden = true; });
+
+/* ============ GUIONES (lo único que va a localStorage) ============ */
+const EJEMPLO = 'Toca “Guiones” para pegar el tuyo.\n\nEl botón rojo graba y arranca el texto al mismo tiempo.\n\nToca la pantalla para pausar el texto. Arrástralo con el dedo para adelantar o devolver.\n\nEl texto nunca sale en el video.';
+let guiones = { activo: null, lista: [] };
+try { const g = JSON.parse(localStorage.getItem('guiones')); if (g && Array.isArray(g.lista)) guiones = g; } catch {}
+let editando = null;
+
+function guardarGuiones() {
+  try { localStorage.setItem('guiones', JSON.stringify(guiones)); }
+  catch { avisar('Safari no dejó guardar el guion. Sirve por ahora, pero se borra al cerrar.'); }
+}
+const guionActivo = () => guiones.lista.find(g => g.id === guiones.activo);
+
+function pintarLista() {
+  $('lista').textContent = '';
+  if (!guiones.lista.length) {
+    const p = document.createElement('p'); p.className = 'nota'; p.style.padding = '18px';
+    p.textContent = 'Aún no tienes guiones. Pega uno nuevo o tráelo de Drive.'; $('lista').append(p);
+  }
+  for (const g of guiones.lista) {
+    const b = document.createElement('button'), t = document.createElement('b'), s = document.createElement('small');
+    t.textContent = g.titulo;
+    s.textContent = g.texto.split(/\s+/).filter(Boolean).length + ' palabras' + (g.id === guiones.activo ? ', en pantalla' : '');
+    b.append(t, s); b.onclick = () => abrirEditor(g); $('lista').append(b);
+  }
+}
+function abrirEditor(g) {
+  editando = g; $('eTitulo').value = g.titulo; $('eTexto').value = g.texto;
+  $('btnBorrar').hidden = !guiones.lista.includes(g); $('editor').hidden = false;
+}
+// Una frase por bloque. No toca 25.000 y repara los "25. 000" que dañan otras apps.
+function separarFrases(t) {
+  return t.replace(/\r/g, '').replace(/(\d)\.[ \t]+(\d{3})(?!\d)/g, '$1.$2')
+    .replace(/([.!?…]["”»)]?)[ \t]+(?=[¿¡"“«(]?[A-ZÁÉÍÓÚÑ0-9])/g, '$1\n\n')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+function ponerGuion() {
+  const g = guionActivo();
+  $('texto').textContent = g ? g.texto : EJEMPLO;
+  mover = false; pos = 0; medir(); pintarTexto();
+}
+$('btnGuiones').onclick = () => { pintarLista(); $('ajustes').hidden = true; $('guiones').hidden = false; };
+$('btnNuevo').onclick = () => { abrirEditor({ id: Date.now(), titulo: '', texto: '' }); $('eTexto').focus(); };
+$('btnSeparar').onclick = () => { $('eTexto').value = separarFrases($('eTexto').value); };
+$('btnBorrar').onclick = () => {
+  if (!confirm('¿Borrar este guion?')) return;
+  guiones.lista = guiones.lista.filter(g => g !== editando);
+  if (guiones.activo === editando.id) guiones.activo = null;
+  guardarGuiones(); ponerGuion(); pintarLista(); $('editor').hidden = true;
+};
+$('btnUsar').onclick = () => {
+  const texto = $('eTexto').value.trim();
+  if (!texto) return avisar('Pega el guion primero.');
+  editando.texto = texto;
+  editando.titulo = $('eTitulo').value.trim() || texto.split('\n')[0].slice(0, 50);
+  guiones.lista = [editando, ...guiones.lista.filter(g => g !== editando)];
+  guiones.activo = editando.id; guardarGuiones(); ponerGuion();
+  document.activeElement.blur(); $('editor').hidden = $('guiones').hidden = true;
+};
+
+/* ============ TELEPROMPTER ============ */
+let vel = CONFIG.VELOCIDAD, letra = CONFIG.LETRA, mover = false, pos = 0, alto = 0, lineaY = 0, antes = 0;
+const raiz = document.documentElement.style;
+
+function medir() { alto = $('texto').offsetHeight; lineaY = $('linea').offsetTop + 22; estimar(); }
+function pintarTexto() {
+  $('texto').style.transform = `translate3d(0,${(lineaY + 4 - pos).toFixed(2)}px,0)`;
+  $('icoTexto').setAttribute('d', mover ? 'M9 5v14M15 5v14' : 'M8 5l11 7-11 7z');
+  $('lblTexto').textContent = mover ? 'Parar texto' : 'Mover texto';
+}
+function estimar() { $('estimado').textContent = mmss(alto / vel); }
+function ponerVel(v) { vel = limitar(Math.round(v), 5, 150); $('vVel').textContent = vel; $('rVel').value = vel; estimar(); }
+function ponerLetra(v) {
+  const parte = alto ? pos / alto : 0;            // conserva el punto de lectura
+  letra = limitar(Math.round(v), 20, 90); raiz.setProperty('--letra', letra + 'px');
+  $('vLetra').textContent = letra; $('rLetra').value = letra;
+  medir(); pos = parte * alto; pintarTexto();
+}
+function cuadro(t) {
+  const dt = Math.min(.1, (t - antes) / 1000); antes = t;
+  leerNivel(t);
+  if (mover && !arrastre && (!$('cVoz').checked || t - ultimaVoz < 450)) {
+    pos += vel * dt;
+    if (pos >= alto) { pos = alto; mover = false; }
+    pintarTexto();
+  }
+  if (estado === 'grabando') pintarReloj();
+  requestAnimationFrame(cuadro);
+}
+document.querySelectorAll('[data-vel]').forEach(b => b.onclick = () => ponerVel(vel + +b.dataset.vel));
+document.querySelectorAll('[data-letra]').forEach(b => b.onclick = () => ponerLetra(letra + +b.dataset.letra));
+$('rVel').oninput = e => ponerVel(+e.target.value);
+$('rLetra').oninput = e => ponerLetra(+e.target.value);
+function alternarTexto() { if (!mover && pos >= alto) pos = 0; mover = !mover; pintarTexto(); }
+$('btnTexto').onclick = alternarTexto;
+$('btnInicio').onclick = () => { pos = 0; pintarTexto(); };
+
+// Toque: pausa o sigue. Arrastre: mueve el guion.
+let arrastre = null;
+$('prompter').onpointerdown = e => {
+  if (!$('ajustes').hidden) { $('ajustes').hidden = true; return; }
+  arrastre = { y: e.clientY, pos, movido: false }; $('prompter').setPointerCapture(e.pointerId);
+};
+$('prompter').onpointermove = e => {
+  if (!arrastre) return;
+  const d = arrastre.y - e.clientY;
+  if (Math.abs(d) > 6) arrastre.movido = true;
+  if (arrastre.movido) { pos = limitar(arrastre.pos + d, 0, alto); pintarTexto(); }
+};
+$('prompter').onpointerup = () => { if (!arrastre) return; const tocó = !arrastre.movido; arrastre = null; if (tocó) alternarTexto(); };
+$('prompter').onpointercancel = () => arrastre = null;
+$('asa').onpointerdown = e => $('asa').setPointerCapture(e.pointerId);
+$('asa').onpointermove = e => {
+  if (!$('asa').hasPointerCapture(e.pointerId)) return;
+  raiz.setProperty('--linea', limitar(e.clientY, 90, innerHeight * .65) + 'px'); medir(); pintarTexto();
+};
+
+/* ============ AJUSTES ============ */
+$('btnAjustes').onclick = () => { $('ajustes').hidden = false; prepararAudio(); listarMics(); estimar(); };
+function ponerColor(c) { raiz.setProperty('--color', c); $('cColor').value = c; }
+for (const c of ['#4dff3d', '#ffffff', '#ffe53b', '#43d9ff']) {
+  const b = document.createElement('button'); b.style.background = c; b.ariaLabel = 'Color ' + c;
+  b.onclick = () => ponerColor(c); $('cColor').before(b);
+}
+$('cColor').oninput = e => ponerColor(e.target.value);
+$('rFondo').oninput = e => $('fondo').style.opacity = e.target.value / 100;
+function segmento(id, prop) {
+  $(id).querySelectorAll('button').forEach(b => b.onclick = () => {
+    $(id).querySelector('.sel').classList.remove('sel'); b.classList.add('sel');
+    raiz.setProperty(prop, b.dataset.v); medir(); pintarTexto();
+  });
+}
+segmento('segAlin', '--alineacion'); segmento('segFuente', '--fuente');
+$('cEnfoque').onchange = e => $('prompter').classList.toggle('enfoque', e.target.checked);
+$('cVentana').onchange = e => $('prompter').classList.toggle('ventana', e.target.checked);
+$('cVoz').onchange = () => prepararAudio();
+
+/* ============ CÁMARA Y MICRÓFONO ============ */
+let flujo = null, micId = '', encendiendo = null;
+
+function encenderCamara() { return encendiendo ||= abrirCamara().finally(() => encendiendo = null); }
+async function abrirCamara() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return faltaCamara('Este navegador no deja grabar', 'Abre la página en Safari, con la dirección que empieza por https.');
+  apagarCamara();
+  const cara = $('cTrasera').checked ? 'environment' : 'user';
+  // Audio limpio: sin los filtros de llamada, que dañan el sonido del micrófono externo.
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  if (micId) audio.deviceId = { exact: micId };
+  // Se pide 1920x1080 "acostado" a propósito: el iPhone lo gira solo a vertical.
+  const intentos = [
+    { video: { facingMode: cara, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio },
+    { video: { facingMode: cara }, audio: true }
+  ];
+  let error;
+  for (const c of intentos) {
+    try { flujo = await navigator.mediaDevices.getUserMedia(c); break; }
+    catch (e) { error = e; if (e.name === 'NotAllowedError') break; micId = ''; }
+  }
+  if (!flujo) {
+    if (error.name === 'NotAllowedError')
+      return faltaCamara('Safari no tiene permiso', 'Toca el botón y acepta cámara y micrófono. Si no pregunta nada, toca el ícono junto a la dirección, entra a los ajustes del sitio web y pon Cámara y Micrófono en Permitir.');
+    return faltaCamara('La cámara no encendió', 'Cierra otras apps que la estén usando y vuelve a intentar. (' + error.name + ')');
+  }
+  $('permiso').hidden = true;
+  $('cam').srcObject = flujo; $('cam').classList.toggle('espejo', cara === 'user');
+  $('cam').play().catch(() => {});
+  const v = flujo.getVideoTracks()[0], a = flujo.getAudioTracks()[0];
+  v.onended = a.onended = () => camaraCortada();
+  v.onmute = () => setTimeout(() => { if (v.muted && v.readyState === 'live') camaraCortada(); }, 1500);
+  $('mic').textContent = 'Micrófono: ' + (a.label || 'automático');
+  if (audioCtx) conectarAudio();
+  listarMics();
+}
+function apagarCamara() {
+  if (!flujo) return;
+  flujo.getTracks().forEach(t => { t.onended = t.onmute = null; t.stop(); });
+  flujo = null; $('cam').srcObject = null;
+}
+function faltaCamara(t, p) { $('perTitulo').textContent = t; $('perTexto').textContent = p; $('permiso').hidden = false; }
+$('btnPermiso').onclick = encenderCamara;
+$('cTrasera').onchange = async e => { if (enToma()) { e.target.checked = !e.target.checked; return avisar('Cambia la cámara antes de grabar.'); } await encenderCamara(); };
+
+async function listarMics() {
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  const actual = flujo?.getAudioTracks()[0]?.getSettings().deviceId;
+  $('sMic').textContent = '';
+  mics.forEach((m, i) => $('sMic').add(new Option(m.label || 'Micrófono ' + (i + 1), m.deviceId, false, m.deviceId === actual)));
+}
+$('mic').onclick = () => { $('btnAjustes').click(); $('sMic').scrollIntoView(); };
+$('sMic').onchange = async e => {
+  if (enToma()) { avisar('Cambia el micrófono antes de grabar.'); return listarMics(); }
+  micId = e.target.value; await encenderCamara();
+};
+navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+  await listarMics();
+  if (enToma()) avisar('Cambió el micrófono conectado. Revisa el sonido de esta toma.', 6000, true);
+  else if (estado === 'listo' && !document.hidden) { micId = ''; encenderCamara(); }   // toma el DJI apenas lo conectas
+});
+
+// Nivel de audio: para ver que el micrófono sí entra y para "Seguir mi voz".
+let audioCtx = null, analizador = null, fuente = null, muestras, piso = .01, ultimaVoz = 0;
+function prepararAudio() {
+  if (!audioCtx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return; audioCtx = new C(); }
+  audioCtx.resume?.().catch(() => {}); conectarAudio();
+}
+function conectarAudio() {
+  if (!flujo || !audioCtx) return;
+  fuente?.disconnect();
+  analizador = audioCtx.createAnalyser(); analizador.fftSize = 1024; muestras = new Float32Array(1024);
+  fuente = audioCtx.createMediaStreamSource(new MediaStream(flujo.getAudioTracks())); fuente.connect(analizador);
+}
+function leerNivel(t) {
+  if (!analizador || ($('ajustes').hidden && !$('cVoz').checked)) return;
+  analizador.getFloatTimeDomainData(muestras);
+  let s = 0; for (const m of muestras) s += m * m;
+  const n = Math.sqrt(s / muestras.length);
+  piso = n < piso ? piso * .9 + n * .1 : Math.min(.05, piso * 1.0008);   // aprende el ruido del cuarto
+  if (n > Math.max(.006, piso * 2.5)) ultimaVoz = t;
+  $('nivel').firstElementChild.style.transform = `scaleX(${Math.min(1, n * 6)})`;
+}
+
+/* ============ PANTALLA ENCENDIDA ============ */
+let candado = null, avisoCandado = false;
+async function mantenerPantalla() {
+  if (document.hidden || (candado && !candado.released)) return;
+  try { candado = await navigator.wakeLock.request('screen'); }
+  catch { if (estado === 'grabando' && !avisoCandado) { avisoCandado = true; avisar('No pude mantener la pantalla encendida. Tócala de vez en cuando.'); } }
+}
+
+/* ============ GRABACIÓN ============ */
+let estado = 'listo';               // listo | grabando | pausa | revision
+let rescate = 0, grabadora = null, trozos = [], plan = null, toma = null, acumulado = 0, desde = 0, avisado = false, forzarLienzo = false, notaCorte = '';
+const enToma = () => estado === 'grabando' || estado === 'pausa';
+
+function mejorFormato() {
+  return ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.4D401F,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4', 'video/webm;codecs=h264,opus', 'video/webm'].find(f => MediaRecorder.isTypeSupported(f)) || '';
+}
+
+/* Safari puede grabar "acostado" aunque en pantalla se vea derecho (WebKit 323550).
+   Se dibuja un cuadro en miniatura para saber cómo sale de verdad y, si no coincide con
+   lo que dice la cámara, se graba desde un lienzo ya enderezado. El guion nunca se dibuja ahí.
+   Técnica de Fuad Laguda, github.com/lagudafuadtosin/web-teleprompter
+   MIT License, Copyright (c) 2026 Fuad Laguda. Permission is hereby granted, free of charge, to any person
+   obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software
+   without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute,
+   sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+   subject to the following conditions: The above copyright notice and this permission notice shall be included in all
+   copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
+   AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+function medirCuadro(v, a, b) {
+  const G = Math.max(a, b), P = Math.min(a, b), c = document.createElement('canvas'); c.width = c.height = 16;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.scale(16 / G, 16 / G); x.drawImage(v, 0, 0);
+  const px = x.getImageData(0, 0, 16, 16).data, hay = (i, j) => px[(j * 16 + i) * 4 + 3] > 0;
+  if (hay(14, 2) && !hay(2, 14)) return { w: G, h: P };
+  if (hay(2, 14) && !hay(14, 2)) return { w: P, h: G };
+  return { w: a, h: b };
+}
+function planear() {
+  const v = $('cam'), s = flujo.getVideoTracks()[0].getSettings(), directo = { flujo, parar() {} };
+  if (!s.width || !s.height || !HTMLCanvasElement.prototype.captureStream) return directo;
+  const d = medirCuadro(v, s.width, s.height), voltear = $('cEspejo').checked;
+  const vertical = innerHeight >= innerWidth, pistaAcostada = s.width > s.height, cuadroAcostado = d.w > d.h;
+  let W = d.w, H = d.h, sx = 0;
+  if (vertical && cuadroAcostado) { W = Math.round(d.h * 9 / 16 / 2) * 2; sx = Math.round((d.w - W) / 2); }
+  else if (pistaAcostada === cuadroAcostado && !voltear && !forzarLienzo) return directo;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { alpha: false }); if (voltear) { x.translate(W, 0); x.scale(-1, 1); }
+  let vivo = true;
+  const dibujar = () => {
+    if (!vivo) return;
+    x.drawImage(v, sx, 0, W, H, 0, 0, W, H);
+    v.requestVideoFrameCallback ? v.requestVideoFrameCallback(dibujar) : requestAnimationFrame(dibujar);
+  };
+  dibujar();
+  const pista = c.captureStream(30).getVideoTracks()[0];
+  return { flujo: new MediaStream([pista, ...flujo.getAudioTracks()]), parar() { vivo = false; pista.stop(); } };
+}
+
+const segundos = () => acumulado + (estado === 'grabando' ? (performance.now() - desde) / 1000 : 0);
+let relojAntes = '';
+function pintarReloj() {
+  const s = segundos(), txt = mmss(s);
+  const clase = 'pastilla ' + (estado === 'pausa' ? 'pausa' : estado !== 'grabando' ? '' : s >= CONFIG.MAXIMO_SEG ? 'pasado' : s >= CONFIG.AVISO_SEG ? 'aviso' : 'grabando');
+  if (txt + clase !== relojAntes) { relojAntes = txt + clase; $('reloj').textContent = txt; $('reloj').className = clase; }
+  if (estado === 'grabando' && !avisado && s >= CONFIG.AVISO_SEG) {
+    avisado = true; avisar(`${mmss(CONFIG.AVISO_SEG)}. Te quedan ${CONFIG.MAXIMO_SEG - CONFIG.AVISO_SEG} segundos`, 5000, true);
+  }
+}
+function pintarBotones() {
+  $('rec').classList.toggle('on', enToma()); $('rec').ariaLabel = enToma() ? 'Detener' : 'Grabar';
+  $('btnPausa').disabled = !enToma();
+  $('icoPausa').setAttribute('d', estado === 'pausa' ? 'M8 5l11 7-11 7z' : 'M9 5v14M15 5v14');
+  $('lblPausa').textContent = estado === 'pausa' ? 'Seguir video' : 'Pausar video';
+  $('btnGuiones').style.visibility = $('btnDrive').style.visibility = enToma() ? 'hidden' : '';
+  relojAntes = ''; pintarReloj();
+}
+
+function grabar() {
+  const v = $('cam');
+  if (!flujo || flujo.getVideoTracks()[0].readyState !== 'live' || v.readyState < 2) { avisar('La cámara está encendiendo. Intenta otra vez.'); if (!flujo) encenderCamara(); return; }
+  trozos = []; acumulado = 0; avisado = false; notaCorte = '';
+  const formato = mejorFormato();
+  try {
+    plan = planear();
+    grabadora = new MediaRecorder(plan.flujo, { mimeType: formato || undefined, videoBitsPerSecond: CONFIG.CALIDAD, audioBitsPerSecond: 192000 });
+    grabadora.ondataavailable = e => { if (e.data?.size) trozos.push(e.data); };
+    grabadora.onstop = terminarToma;
+    grabadora.onerror = () => detener('Safari cortó la grabación. Esto es lo que alcanzó a quedar.');
+    grabadora.start(1000);
+  } catch (e) { plan?.parar(); return avisar('No pude empezar a grabar: ' + e.message, 6000); }
+  $('ajustes').hidden = true;
+  estado = 'grabando'; desde = performance.now(); mantenerPantalla();
+  if (pos >= alto) pos = 0;
+  mover = true; ultimaVoz = performance.now(); pintarTexto(); pintarBotones();
+}
+function pausarOseguir() {
+  if (estado === 'grabando') { acumulado = segundos(); estado = 'pausa'; grabadora.pause(); mover = false; }
+  else if (estado === 'pausa') { grabadora.resume(); estado = 'grabando'; desde = performance.now(); mover = true; }
+  pintarTexto(); pintarBotones();
+}
+function detener(nota = '') {
+  if (!enToma()) return;
+  acumulado = segundos(); estado = 'revision'; notaCorte = nota; mover = false;
+  pintarTexto(); pintarBotones();
+  if (grabadora.state !== 'inactive') grabadora.stop(); else terminarToma();
+  rescate = setTimeout(terminarToma, 4000);   // por si iOS no avisa que paró
+}
+function terminarToma() {
+  clearTimeout(rescate); if (toma) return;
+  if (grabadora) grabadora.onstop = null;
+  if (enToma()) { acumulado = segundos(); estado = 'revision'; mover = false; notaCorte ||= 'La grabación se cortó sola. Esto es lo que alcanzó a quedar.'; pintarBotones(); }
+  plan?.parar();
+  if (!trozos.length) { estado = 'listo'; acumulado = 0; pintarBotones(); encenderCamara(); return avisar('No quedó nada grabado. Repite la toma.', 6000); }
+  const tipo = (grabadora.mimeType || trozos[0].type || 'video/mp4').split(';')[0];
+  const blob = new Blob(trozos, { type: tipo }); trozos = [];
+  toma = { blob, tipo, ext: tipo.includes('mp4') ? 'mp4' : 'webm', url: URL.createObjectURL(blob), seg: acumulado, vertical: innerHeight >= innerWidth };
+  apagarCamara();   // libera memoria y deja el sonido normal para revisar
+  $('revVideo').src = toma.url;
+  $('revNota').className = 'nota' + (notaCorte ? ' mal' : '');
+  $('revNota').textContent = (notaCorte ? notaCorte + ' ' : '') + `Dura ${mmss(toma.seg)} y pesa ${Math.max(1, Math.round(blob.size / 1e6))} MB. Aún no está guardado.`;
+  $('revision').hidden = false;
+}
+$('revVideo').onloadedmetadata = e => {
+  const v = e.target;
+  if (toma?.vertical && v.videoWidth > v.videoHeight && !forzarLienzo) {
+    forzarLienzo = true;
+    $('revNota').className = 'nota mal'; $('revNota').textContent = 'Esta toma quedó acostada. Ya cambié la forma de grabar: repítela y sale derecha.';
+  }
+};
+function soltarToma() {
+  $('revVideo').pause(); $('revVideo').removeAttribute('src'); $('revVideo').load();
+  if (toma) URL.revokeObjectURL(toma.url);
+  toma = null; acumulado = 0; estado = 'listo'; pos = 0; medir(); pintarTexto(); pintarBotones();
+  $('revision').hidden = $('subir').hidden = true; encenderCamara(); mantenerPantalla();
+}
+$('rec').onclick = () => enToma() ? detener() : estado === 'listo' && grabar();
+$('btnPausa').onclick = pausarOseguir;
+$('btnRepetir').onclick = () => { if (confirm('¿Borrar esta toma y repetirla?')) soltarToma(); };
+$('btnAprobar').onclick = () => { $('revVideo').pause(); abrirSubida(); };
+
+/* iOS apaga la cámara si bloqueas la pantalla, cambias de app o entra una llamada */
+function camaraCortada() {
+  if (enToma()) detener('El iPhone cortó la cámara. Se salvó hasta ' + mmss(segundos()) + '.');
+  else if (estado === 'listo' && !document.hidden) encenderCamara();
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) {
+    if (enToma()) detener('Saliste de Safari o se bloqueó la pantalla, y el iPhone corta la cámara. Se salvó hasta ' + mmss(segundos()) + '.');
+    return;
+  }
+  mantenerPantalla(); audioCtx?.resume?.().catch(() => {});
+  if (estado !== 'listo') return;
+  await espera(600);
+  const v = flujo?.getVideoTracks()[0];
+  if (!v || v.readyState !== 'live' || v.muted) encenderCamara(); else $('cam').play().catch(() => {});
+});
+addEventListener('beforeunload', e => { if (toma || enToma()) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('resize', () => { medir(); pintarTexto(); });
+
+/* ============ GOOGLE DRIVE ============ */
+const PERMISO = 'https://www.googleapis.com/auth/drive.file', CARPETA = 'application/vnd.google-apps.folder';
+const DRIVE = 'https://www.googleapis.com/drive/v3/files';
+const hayDrive = !!CONFIG.CLIENT_ID;
+let ficha = null, vence = 0, clienteG = null, alConectar = null, carpetas = [], carpetaSel = '';
+const conectado = () => !!ficha && Date.now() < vence;
+
+function cargar(src) {
+  return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => mal(new Error('No cargó Google. Revisa el internet.')); document.head.append(s); });
+}
+async function iniciarGoogle() {
+  if (!hayDrive || clienteG) return;
+  await cargar('https://accounts.google.com/gsi/client');
+  clienteG = google.accounts.oauth2.initTokenClient({
+    client_id: CONFIG.CLIENT_ID, scope: PERMISO,
+    callback: r => {
+      const p = alConectar; alConectar = null;
+      if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, PERMISO)) p?.mal(new Error('Google no dio el permiso. Marca la casilla de Drive e intenta otra vez.'));
+      else { ficha = r.access_token; vence = Date.now() + (r.expires_in - 60) * 1000; p?.ok(); }
+      pintarDrive();
+    },
+    error_callback: e => { const p = alConectar; alConectar = null; p?.mal(new Error(e.type === 'popup_failed_to_open' ? 'Safari bloqueó la ventana de Google. Permite las ventanas emergentes para esta página.' : 'Cerraste la ventana de Google sin conectar.')); }
+  });
+}
+let pickerListo = null;
+function cargarPicker() {
+  return pickerListo ||= cargar('https://apis.google.com/js/api.js').then(() => new Promise((ok, mal) => gapi.load('picker', { callback: ok, onerror: mal }))).catch(e => { pickerListo = null; throw e; });
+}
+// Debe salir directo de un toque: si no, Safari bloquea la ventana.
+function conectar() {
+  if (!hayDrive) return Promise.reject(new Error('Falta poner el CLIENT_ID en el código. Mientras tanto usa Compartir.'));
+  if (conectado()) return Promise.resolve();
+  if (!clienteG) { iniciarGoogle().catch(() => {}); return Promise.reject(new Error('Google está cargando. Toca otra vez en un segundo.')); }
+  return new Promise((ok, mal) => { alConectar = { ok, mal }; clienteG.requestAccessToken({ prompt: '' }); });
+}
+function pintarDrive() {
+  $('btnDrive').hidden = !hayDrive; $('btnDrive').classList.toggle('ok', conectado());
+  $('btnDrive').textContent = conectado() ? 'Drive listo' : 'Conectar Drive';
+}
+setInterval(pintarDrive, 30000);
+$('btnDrive').onclick = () => conectar().then(() => { avisar('Drive conectado.'); return leerCarpetas(); }).catch(e => avisar(e.message, 6000));
+
+async function pedir(url, op = {}) {
+  const r = await fetch(url, { ...op, headers: { Authorization: 'Bearer ' + ficha, ...op.headers } });
+  if (r.status === 401) { ficha = null; pintarDrive(); throw new Error('Se venció la conexión con Google. Conéctate otra vez.'); }
+  if (!r.ok) throw new Error('Drive respondió con un error (' + r.status + ').');
+  return r;
+}
+const comillas = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+async function buscarCarpetas(extra = '') {
+  const q = `mimeType='${CARPETA}' and trashed=false` + extra;
+  return (await (await pedir(`${DRIVE}?q=${encodeURIComponent(q)}&fields=files(id,name,parents)&orderBy=modifiedTime desc&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true`)).json()).files || [];
+}
+async function leerCarpetas() {
+  const nuevas = await buscarCarpetas();
+  for (const c of carpetas) if (!nuevas.some(n => n.id === c.id)) nuevas.push(c);
+  carpetas = nuevas;
+  if (!carpetaSel) carpetaSel = carpetas.find(c => /^crudos$/i.test(c.name))?.id || '';
+  pintarCarpetas();
+}
+function nombreCarpeta(id) {
+  const c = carpetas.find(x => x.id === id); if (!c) return 'Mi unidad';
+  const p = carpetas.find(x => x.id === c.parents?.[0]); return (p ? p.name + ' / ' : '') + c.name;
+}
+function pintarCarpetas() {
+  $('sCarpeta').textContent = ''; $('sCarpeta').add(new Option('Mi unidad', ''));
+  for (const c of carpetas) $('sCarpeta').add(new Option(nombreCarpeta(c.id), c.id));
+  $('sCarpeta').value = carpetaSel;
+}
+$('sCarpeta').onchange = e => carpetaSel = e.target.value;
+
+function abrirPicker(vista, titulo) {
+  if (!CONFIG.API_KEY || !CONFIG.PROJECT_NUMBER) return Promise.reject(new Error('Falta poner API_KEY y PROJECT_NUMBER en el código.'));
+  return cargarPicker().then(() => new Promise(ok => {
+    const P = google.picker;
+    const v = vista === 'carpeta'
+      ? new P.DocsView(P.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes(CARPETA).setParent('root')
+      : new P.DocsView(P.ViewId.DOCS).setMode(P.DocsViewMode.LIST)
+          .setMimeTypes('application/vnd.google-apps.document,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    new P.PickerBuilder().addView(v).setOAuthToken(ficha).setDeveloperKey(CONFIG.API_KEY).setAppId(CONFIG.PROJECT_NUMBER)
+      .setOrigin(location.origin).setLocale('es').setTitle(titulo)
+      .setCallback(d => { if (d.action === P.Action.PICKED) ok(d.docs[0]); else if (d.action === P.Action.CANCEL) ok(null); })
+      .build().setVisible(true);
+  }));
+}
+$('btnOtra').onclick = async () => {
+  try {
+    await conectar(); const c = await abrirPicker('carpeta', 'Escoge una carpeta'); if (!c) return;
+    if (!carpetas.some(x => x.id === c.id)) carpetas.unshift({ id: c.id, name: c.name, parents: c.parentId ? [c.parentId] : [] });
+    carpetaSel = c.id; pintarCarpetas(); $('subError').textContent = '';
+  } catch (e) { $('subError').textContent = e.message; }
+};
+
+/* Traer guiones: Google Docs, .txt, .md y Word */
+$('btnTraer').onclick = async () => {
+  try {
+    await conectar(); const d = await abrirPicker('guion', 'Escoge un guion'); if (!d) return;
+    avisar('Trayendo el guion…', 15000);
+    let texto;
+    if (d.mimeType === 'application/vnd.google-apps.document') texto = await (await pedir(`${DRIVE}/${d.id}/export?mimeType=text/plain`)).text();
+    else {
+      const r = await pedir(`${DRIVE}/${d.id}?alt=media&supportsAllDrives=true`);
+      texto = /wordprocessingml/.test(d.mimeType) ? await leerWord(await r.arrayBuffer()) : await r.text();
+    }
+    $('aviso').hidden = true;
+    abrirEditor({ id: Date.now(), titulo: d.name.replace(/\.(docx|txt|md)$/i, ''), texto: texto.replace(/^\uFEFF/, '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim() });
+  } catch (e) { avisar(e.message, 6000); }
+};
+// Un .docx es un zip: se saca word/document.xml y se deja solo el texto.
+async function leerWord(buf) {
+  const v = new DataView(buf); let f = buf.byteLength - 22;
+  while (f >= 0 && v.getUint32(f, true) !== 0x06054b50) f--;
+  if (f < 0) throw new Error('Ese Word no se pudo leer.');
+  let p = v.getUint32(f + 16, true);
+  for (let n = v.getUint16(f + 10, true); n--;) {
+    const metodo = v.getUint16(p + 10, true), tam = v.getUint32(p + 20, true), ln = v.getUint16(p + 28, true), lx = v.getUint16(p + 30, true), lc = v.getUint16(p + 32, true), loc = v.getUint32(p + 42, true);
+    if (new TextDecoder().decode(new Uint8Array(buf, p + 46, ln)) === 'word/document.xml') {
+      const ini = loc + 30 + v.getUint16(loc + 26, true) + v.getUint16(loc + 28, true), datos = new Blob([new Uint8Array(buf, ini, tam)]);
+      const xml = await new Response(metodo ? datos.stream().pipeThrough(new DecompressionStream('deflate-raw')) : datos).text();
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      return [...doc.getElementsByTagName('w:p')].map(q => [...q.getElementsByTagName('*')].map(n => n.nodeName === 'w:t' ? n.textContent : n.nodeName === 'w:br' ? '\n' : '').join('')).join('\n');
+    }
+    p += 46 + ln + lx + lc;
+  }
+  throw new Error('Ese Word no se pudo leer.');
+}
+
+/* ============ SUBIR ============ */
+let subida = null;
+function sello() { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}-${z(d.getMinutes())}`; }
+const nombreLimpio = () => ($('sNombre').value.trim() || 'Video ' + sello()).replace(/[\/\\:*?"<>|]/g, '-').replace(/\.(mp4|webm|mov)$/i, '') + '.' + toma.ext;
+function parteSubida(cual) { for (const p of ['subForm', 'subProgreso', 'subListo']) $(p).hidden = p !== cual; $('btnVolver').hidden = cual !== 'subForm'; }
+function pintarSubida() {
+  $('subConectado').hidden = !conectado(); $('btnSubir').parentElement.hidden = !hayDrive;
+  $('btnSubir').textContent = conectado() ? 'Subir' : 'Conectar Google Drive'; pintarCarpetas();
+}
+function abrirSubida() {
+  if (!toma.nombrada) { toma.nombrada = true; $('sNombre').value = ((guionActivo()?.titulo || 'Video') + ' ' + sello()); $('sNueva').value = ''; }
+  $('subError').textContent = hayDrive ? '' : 'Google Drive aún no está configurado en el código.';
+  parteSubida('subForm'); pintarSubida(); $('subir').hidden = false;
+}
+$('btnVolver').onclick = () => $('subir').hidden = true;
+
+$('btnSubir').onclick = async () => {
+  $('subError').textContent = '';
+  if (!conectado()) {
+    try { await conectar(); await leerCarpetas(); } catch (e) { $('subError').textContent = e.message; }
+    return pintarSubida();
+  }
+  document.activeElement.blur(); $('btnSubir').disabled = true; mantenerPantalla();
+  subida = { cancelada: false, xhr: null };
+  try {
+    parteSubida('subProgreso'); $('barra').value = 0; $('subEstado').textContent = 'Preparando la carpeta…';
+    let destino = carpetaSel; const nueva = $('sNueva').value.trim();
+    if (nueva) {
+      const padre = destino || 'root';
+      let c = (await buscarCarpetas(` and name='${comillas(nueva)}' and '${padre}' in parents`))[0];
+      if (!c) c = await (await pedir(DRIVE + '?supportsAllDrives=true&fields=id,name,parents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nueva, mimeType: CARPETA, parents: [padre] }) })).json();
+      if (!carpetas.some(x => x.id === c.id)) carpetas.unshift(c);
+      destino = carpetaSel = c.id; $('sNueva').value = ''; pintarCarpetas();
+    }
+    const nombre = nombreLimpio(), r = await subirADrive(toma.blob, nombre, destino, subida);
+    if (r.size && +r.size !== toma.blob.size) throw new Error('El archivo llegó incompleto a Drive. Súbelo otra vez.');
+    $('subDonde').textContent = `“${r.name || nombre}” quedó en ${nombreCarpeta(destino)}.`;
+    $('lnkDrive').href = r.webViewLink || 'https://drive.google.com'; parteSubida('subListo');
+    URL.revokeObjectURL(toma.url); $('revVideo').removeAttribute('src'); $('revVideo').load(); toma = null;   // el video sale de la memoria
+  } catch (e) { parteSubida('subForm'); pintarSubida(); $('subError').textContent = subida.cancelada ? 'Subida cancelada. El video sigue aquí.' : e.message + ' El video sigue aquí.'; }
+  $('btnSubir').disabled = false; subida = null;
+};
+$('btnCancelar').onclick = () => { if (subida) { subida.cancelada = true; subida.xhr?.abort(); } };
+$('btnOtro').onclick = soltarToma;
+
+// Subida por partes: si se cae el internet, sigue desde donde iba.
+async function subirADrive(blob, nombre, carpeta, ctl) {
+  const total = blob.size, PARTE = 8 * 1024 * 1024;
+  const abrir = async () => {
+    const r = await pedir('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size,webViewLink', {
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type, 'X-Upload-Content-Length': total },
+      body: JSON.stringify({ name: nombre, parents: carpeta ? [carpeta] : undefined })
+    });
+    return r.headers.get('Location');
+  };
+  const mostrar = n => { $('barra').value = n / total; $('subEstado').textContent = `Subiendo ${Math.round(n / 1e6)} de ${Math.max(1, Math.round(total / 1e6))} MB. No bloquees el teléfono ni salgas de Safari.`; };
+  const enviar = (url, cuerpo, rango, base) => new Promise((ok, mal) => {
+    const x = ctl.xhr = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('Content-Range', rango); x.timeout = 180000;
+    x.upload.onprogress = e => cuerpo && mostrar(base + e.loaded);
+    x.onload = () => ok(x); x.onerror = x.ontimeout = x.onabort = () => mal(new Error('red')); x.send(cuerpo);
+  });
+  let url = await abrir(), ini = 0, fallos = 0, dudar = false; mostrar(0);
+  for (;;) {
+    if (ctl.cancelada) throw new Error('cancelada');
+    try {
+      const fin = Math.min(ini + PARTE, total);
+      const x = dudar ? await enviar(url, null, `bytes */${total}`, ini) : await enviar(url, blob.slice(ini, fin), `bytes ${ini}-${fin - 1}/${total}`, ini);
+      if (x.status === 200 || x.status === 201) return JSON.parse(x.responseText || '{}');
+      if (x.status === 308) {
+        const rango = /-(\d+)$/.exec(x.getResponseHeader('Range') || '');
+        if (rango) ini = +rango[1] + 1;
+        else if (!dudar) ini = fin;
+        else if (ini) { url = await abrir(); ini = 0; }   // no se sabe cuánto llegó: empieza de nuevo
+        if (!dudar) fallos = 0;
+        dudar = false; continue;
+      }
+      if (x.status === 404 || x.status === 410) { if (++fallos > 6) throw new Error('fin'); url = await abrir(); ini = 0; dudar = false; continue; }
+      if (x.status < 500 && x.status !== 429) throw Object.assign(new Error('Drive no aceptó el video (' + x.status + '). Revisa que tengas espacio.'), { fatal: true });
+      throw new Error('servidor');
+    } catch (e) {
+      if (ctl.cancelada || e.fatal) throw e;
+      if (++fallos > 6) throw new Error('No hay buena conexión a internet.');
+      dudar = true; $('subEstado').textContent = 'Se cayó la conexión. Reintentando…'; await espera(1000 * 2 ** Math.min(fallos, 4));
+    }
+  }
+}
+
+/* Respaldo: menú Compartir del iPhone */
+$('btnCompartir').onclick = async () => {
+  const archivo = new File([toma.blob], nombreLimpio(), { type: toma.tipo });
+  if (!navigator.canShare?.({ files: [archivo] })) return $('subError').textContent = 'Este navegador no puede compartir el video.';
+  try { await navigator.share({ files: [archivo] }); $('subError').textContent = 'Revisa en Drive que haya llegado completo antes de grabar otro. El video sigue aquí.'; }
+  catch (e) { if (e.name !== 'AbortError') $('subError').textContent = 'No se pudo compartir. El video sigue aquí.'; }
+};
+
+/* ============ ARRANQUE ============ */
+ponerColor(CONFIG.COLOR); ponerVel(vel); ponerLetra(letra); ponerGuion(); pintarBotones(); pintarDrive();
+requestAnimationFrame(t => { antes = t; cuadro(t); });
+encenderCamara(); mantenerPantalla();
+addEventListener('pointerdown', mantenerPantalla, { passive: true });
+iniciarGoogle().catch(() => {});
+if (hayDrive && CONFIG.API_KEY) cargarPicker().catch(() => {});
+</script>
+</body>
+</html>
