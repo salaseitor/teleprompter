@@ -10,12 +10,12 @@
 
 <script>
 /* ============================================================
-   LO ÚNICO QUE TIENES QUE LLENAR (sale de Google Cloud)
+   CONFIGURACIÓN (proyecto Teleprompter en Google Cloud)
    ============================================================ */
 const CONFIG = {
-  CLIENT_ID: '',        // termina en .apps.googleusercontent.com
-  API_KEY: '',          // empieza por AIza
-  PROJECT_NUMBER: '',   // solo números
+  CLIENT_ID: '953998271887-g68lvn178ss0cpohgam5u2ghp6jcj1t8.apps.googleusercontent.com',
+  API_KEY: '',          // opcional: solo si el selector de Google la pide
+  PROJECT_NUMBER: '953998271887',
 
   // Valores con los que arranca la app. Cámbialos si quieres otros.
   VELOCIDAD: 40,        // píxeles por segundo (5 a 150)
@@ -706,14 +706,14 @@ function pintarCarpetas() {
 $('sCarpeta').onchange = e => carpetaSel = e.target.value;
 
 function abrirPicker(vista, titulo) {
-  if (!CONFIG.API_KEY || !CONFIG.PROJECT_NUMBER) return Promise.reject(new Error('Falta poner API_KEY y PROJECT_NUMBER en el código.'));
   return cargarPicker().then(() => new Promise(ok => {
     const P = google.picker;
     const v = vista === 'carpeta'
       ? new P.DocsView(P.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setMimeTypes(CARPETA).setParent('root')
       : new P.DocsView(P.ViewId.DOCS).setMode(P.DocsViewMode.LIST)
           .setMimeTypes('application/vnd.google-apps.document,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    new P.PickerBuilder().addView(v).setOAuthToken(ficha).setDeveloperKey(CONFIG.API_KEY).setAppId(CONFIG.PROJECT_NUMBER)
+    const b = new P.PickerBuilder(); if (CONFIG.API_KEY) b.setDeveloperKey(CONFIG.API_KEY);
+    b.addView(v).setOAuthToken(ficha).setAppId(CONFIG.PROJECT_NUMBER)
       .setOrigin(location.origin).setLocale('es').setTitle(titulo)
       .setCallback(d => { if (d.action === P.Action.PICKED) ok(d.docs[0]); else if (d.action === P.Action.CANCEL) ok(null); })
       .build().setVisible(true);
@@ -862,7 +862,7 @@ requestAnimationFrame(t => { antes = t; cuadro(t); });
 encenderCamara(); mantenerPantalla();
 addEventListener('pointerdown', mantenerPantalla, { passive: true });
 iniciarGoogle().catch(() => {});
-if (hayDrive && CONFIG.API_KEY) cargarPicker().catch(() => {});
+if (hayDrive) cargarPicker().catch(() => {});
 </script>
 </body>
 </html>
